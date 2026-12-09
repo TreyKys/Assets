@@ -54,6 +54,16 @@ for a sign-up link, note the exact URL, the fields, the email-verification mecha
 (instant? emailed link? OTP?). Note cookie names and whether CSRF tokens are issued. No
 credentials entered yet.
 
+**Also do this (from the deep-dive finding):** the researcher SPA's `getSubmission(code)`
+bounces through `/auth/company?redirect=/submissions/${code}` — the actual submission
+view/create/comment endpoints live on a company-side surface *outside the researcher
+SPA bundle*. Follow that bounce (unauthenticated first, then authenticated after setup
+0.3): what host does it land on? `embedded.pwn.intigriti.rocks`? A separate company
+auth app? Record the destination, the redirect-parameter behavior (does it echo `redirect=`
+verbatim? reject external URLs? strip to relative?), and any cookies/tokens issued on
+the hop. The destination of that bounce is the real submission attack surface and is
+what Pass 02 will hunt on. Document it here so Pass 02 can plan around it.
+
 ### 0.3 — Register PRIMARY account (identity: the operator)
 
 Email: `treyky+ctf-main@intigriti.me`. Any password that meets policy (log it to
@@ -175,21 +185,39 @@ URL structure, cross-account authz result, any IDOR-shaped behavior.
 Deliverable section: `vm-results/01-subapps-recon.md` — per sub-app, what it is, what
 surface it exposes, candidate angles.
 
-### E.4 — The /api/agents "hidden base"
+### E.4 — The /api/agents "hidden base" + agent_* feature flags
 
 Pass 00 noted `ai_agents_api` is defined in the researcher bundle but never called by
-researcher-facing code. That's suspicious. Two possibilities:
+researcher-facing code. The deep-dive (02) also catalogued these feature-flag strings in
+the bundle — all named `agent_*`, all currently unused by researcher-side code:
+
+- `agent_global_settings`
+- `agent_credentials`  ← LOUD NAME; hints at an endpoint or UI that manages the agents'
+  credentials (Bedrock/Vertex API keys? tool-access tokens?). If reachable from a researcher
+  context, it completely bypasses prompt injection — you steal the agent's keys instead.
+- `agent_asset_endpoint_suggestion`
+- `agent_submission_reproduction_evidence_attachment`
+- `bulk_close_triage_agent_bot`
+
+Two possibilities for the whole surface:
 - Dead code / leftover scaffolding — irrelevant.
-- Live endpoint intended for a different role (staff), reachable from a researcher context
-  with the right path if the authz check is role-bound.
+- Live endpoints intended for a different role (staff/triage), reachable from a researcher
+  context with the right path if the authz check is role-bound rather than true per-role.
 
-Probe: issue a single GET to `/api/agents/` and a single GET to any specific agent-related
-path the bundle references. Record status and body. If 401 or 403, that's expected and
-consistent with role-bound. If 200 with ANY content, that's a leak. If 200 with an empty
-object, note it — it means the path exists and doesn't check auth, just has nothing to
-return for researchers.
+Probes (one GET each, ≤1 req/2s, record status + body shape + any error-message content):
+1. `GET /api/agents/` (baseline — bare base, already known 404 from pass 00; re-confirm
+   with primary account's auth to check if auth state changes the response).
+2. `GET /api/agents/settings` and `/api/agents/global-settings` and `/api/agents/credentials`
+   — the three that map to the loudest-named flags. **Specifically for `/credentials`: if
+   it returns ANY 2xx, STOP and commit a note before further probing.** Credential-dump
+   territory isn't something to casually poke twice.
+3. Fetch the feature-flag catalogue if the bundle exposes a flags endpoint (common
+   PostHog or server-driven pattern — the deep-dive noted `env.posthog_api` and inline
+   feature-flag strings); record which `agent_*` flags are enabled for the primary
+   researcher account. Enabled flags that gate hidden UI are a specific lead.
 
-Deliverable section: integrate into `01-file-api-recon.md` under "Hidden endpoints."
+Deliverable section: integrate into `01-file-api-recon.md` under "Hidden endpoints + agent
+credential surface."
 
 ## TRACK F (SECONDARY) — AI render-back path mapping
 
