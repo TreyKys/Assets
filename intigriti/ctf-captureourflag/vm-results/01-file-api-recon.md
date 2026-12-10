@@ -33,7 +33,42 @@ and the "steal the agent's keys instead of prompt-injecting" shortcut is **close
   program-join needs working out first, without touching the `FLAGPROJECT` target.
 - **Cross-account** IDOR (E.2 step 4) needs the second **`foil`** account, not yet created.
 
-Plan preserved below for when those are green-lit:
+## Steps 1–2 attempted (2026-12-10): BLOCKED — no researcher submit path (hard stop hit)
+
+Tried to execute the write sequence (join a program → create an own test submission). It can't be
+done without touching the off-limits `FLAGPROJECT`, so per the "NEVER touch FLAGPROJECT" hard stop I
+stopped. Evidence:
+
+- **No submission-create endpoint** anywhere in the complete researcher bundle (main + all 4 chunks).
+- **No program join/list/discover endpoint** either; the app has no "browse programs" route — programs
+  are reached only by **direct `companyHandle/programHandle`**. Our account has `activePrograms: []`.
+- The **only** submission-intake path in the whole bundle is the **embedded form**
+  (`embedded.pwn/embedded-submission-form/{integrationId}` + `intigriti-embedded-submissions.min.js`),
+  and this instance's `embedded_submission_form_integration_id` is **empty** — so even that is unusable.
+- Authed GETs: `/api/user/user` → **200** (our profile); `/api/researcher-profile/researcher` → **403**
+  (exists but forbidden for this fresh account — notable; may need a completed-profile/role/ID);
+  `/api/agents/*` → 404 (E.4).
+- The only known program is **`FLAGPROJECT`** (the target), which is off-limits. There is no
+  *non-FLAGPROJECT* program to submit a throwaway report to.
+
+**Consequence:** E.2 (needs an own attachment) and **Track F** (needs an own submission to poll for AI
+output) cannot run as specified — we cannot create a submission from the researcher seat without using
+the embedded-form integration_id (not available) or submitting to FLAGPROJECT (forbidden).
+
+**Fallback for E.2 only (file-API ownership *structure*), researcher to green-light:** the one
+file-creation endpoint we DO have is `POST {researcher_profile_api}/researcher/avatar`. Uploading an
+avatar gives us an *owned* file to probe `GET /api/file/<id>` — revealing the file-service model
+(pre-signed-URL structure, key format, ownership check). Caveat: an avatar is a *different object type*
+than a submission attachment, so it won't conclusively answer the attachment-IDOR question; it's
+structural recon of the file API, not the real attachment test. (Also still a write.)
+
+**Also note (host separation):** `metabase.pwn` is a *different host*; the `__Host-Intigriti.Web.Researcher`
+cookie is host-locked to `app.pwn`, so our session does NOT authenticate to Metabase, and Metabase's
+nginx 403 sits *before* any app login — so Metabase stays unreachable from the VM without a
+Metabase-specific session.
+
+---
+Plan preserved below for when a submission becomes possible (or foil is created):
 
 ## E.2 — File API (`/api/file/*`) cross-account authz
 1. With PRIMARY account: create an own test submission + 1 KB attachment (`KLG_RECON_MARKER`), note
