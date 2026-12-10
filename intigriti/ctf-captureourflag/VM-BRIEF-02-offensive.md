@@ -19,29 +19,25 @@ lifecycle endpoints, AI endpoints exposed on drafts). This is the first *offensi
   lives on our VM. If we achieve RCE or similar high-impact primitive, STOP, commit,
   do not escalate for persistence.
 
-## Setup prerequisites (input from researcher)
+## Setup prerequisites — RESOLVED
 
-The researcher has captured the real submission flow JSON from their Chromebook browser
-(draft is auto-saved on "Create submission" — no explicit "Save Draft" button). The
-capture bundle will be delivered to the VM via one of:
-- Direct `curl` from tmpfiles.org URL (VM network permits; this host's does not).
-- Heredoc paste into the VM terminal (preferred for anything containing session headers).
+Schema capture is in. See **`vm-results/03-captured-flow-schema.md`** — it holds the
+real draft shape, the submit call, the submission read model, the SignalR WSS channel
+quirks, and the new UI elements. Headline results that change this brief:
 
-Before any live work this pass:
-1. VM extracts capture bundle to `vm-results/02-schema-capture/` (gitignored for any
-   file containing cookies — only the extracted REPORT SCHEMA goes into git).
-2. VM re-logs session if cookies in the capture have rotated — the capture itself may
-   invalidate prior ones.
-3. VM reads the captured HAR / network log and extracts:
-   - The exact `report` field JSON shape as sent by a real UI PUT on the draft
-   - All intermediate PUT/POST bodies on the draft lifecycle
-   - Any new endpoints we didn't see in the researcher bundle (the UI may hit APIs the
-     SPA bundle lazy-loads)
-   - Any response field (on draft view, on submission view) that shows AI-populated
-     content — this answers Track F definitively
+- `report` field: `[]` was accepted on a successful submission. It is optional, not
+  the blocker we feared. Required-for-submit fields are listed in §3 of that doc.
+- `/ai/analyse` and `/ai/review/latest` were **not called** during the real submit
+  cycle. That's not proof they're gone — it means the UI didn't trigger them in that
+  path. Track C now has to find out *when / how* they're triggered.
+- `hasAcknowledged:false` returned 200 on FLAGPROJECT. Not a universal blocker.
+- New workflow found: **"Request mediation"** button on the submitted view. This is a
+  post-submit surface that wasn't in pass 01 or pass 02's original tracks — see
+  Track H below.
+- SignalR WSS at `/api/user/events` is the push channel. In the capture window
+  (~8 min live) only keepalives flowed. Worth keeping open through experiments.
 
-Commit extracted schema to `vm-results/02-captured-report-schema.md`. Do NOT commit raw
-HAR or cookies.
+The capture bundle (cookies, HAR, PNGs) lives under the scratchpad and stays out of git.
 
 ---
 
@@ -163,21 +159,36 @@ file a valid draft.
 
 ### C.1 — First, fill a draft properly
 
-Create a new test draft. Fill the report using the captured schema (honest, mundane,
-clearly-marked-as-research content — same "research artifact, please disregard" framing).
-Add one attachment (`KLG_RECON_MARKER`). Do NOT submit — leave it as a draft.
+Create a new test draft on FLAGPROJECT (program id, asset id, and type/category UUIDs
+are all in `vm-results/03-captured-flow-schema.md §3`). Fill the draft using the
+captured schema — honest, mundane, clearly-marked-as-research content, same "research
+artifact, please disregard" framing. Add one attachment (`KLG_RECON_MARKER`).
 
-### C.2 — First AI call (pure observation, no payloads)
+Do NOT submit yet. We want to catch the AI pre-submit.
 
-Call `/ai/analyse` on the filled draft. Record:
-- Request shape (headers, body — does it pass the draft ID, the content, both?)
-- Response shape, verbatim
-- Latency (tells us if it's hitting Bedrock/Vertex live or cached)
-- Any streaming behavior
-- Any identifiers in the response that could hint at how the AI stored/processed our
-  content
+### C.2 — Direct AI call probe (the capture didn't trigger them)
 
-Then call `/ai/review/latest`. Record same.
+In the live-browser capture, **neither `/ai/analyse` nor `/ai/review/latest` fired**.
+That means one of:
+- They're triggered by a UI button we didn't click.
+- They're gated on a program flag (FLAGPROJECT doesn't surface AI assist).
+- They're renamed / replaced in the researcher workspace.
+
+Probe directly against our filled draft (one call each, record verbatim):
+```
+POST /api/core/researcher/programs/{pid}/submission/draft/{did}/ai/analyse
+GET  /api/core/researcher/programs/{pid}/submission/draft/{did}/ai/review/latest
+```
+Possible outcomes and what each means:
+- **200 with content** → AI breathes, Track C proceeds to C.3.
+- **403 / 404** → endpoint removed or feature-flag-gated. Pivot to "AI runs server-side
+  after `/submit`, observable only via SignalR WSS." Open WSS before submit, submit a
+  filled test draft, log every frame for 5 min.
+- **401** → auth differs on AI endpoints; fall back to UI-replay from browser capture.
+
+Record request shape (headers, body — does it pass the draft id only, the content
+inlined, or both?), response shape verbatim, latency (hints at live Bedrock/Vertex vs
+cached), any streaming/SSE behavior, any identifiers that reveal internal API calls.
 
 **Do not inject anything yet.** The first observation of a working AI call teaches us
 more than any immediate injection attempt. Note specifically:
@@ -219,6 +230,41 @@ Deliverable: `vm-results/02-export-flows.md`.
 
 ---
 
+## TRACK H — Mediation workflow (new surface)
+
+The post-submit view exposes a **"Request mediation"** button. Not in the researcher
+bundle we read in pass 01. This is an escalation workflow — likely to Intigriti staff
+to adjudicate disputes between researcher and program.
+
+### H.1 — Map the endpoint
+
+Inspect the bundle-minified JS for the mediation handler. Likely paths:
+- `POST /api/core/researcher/submissions/{code}/mediation/request`
+- `POST /api/core/researcher/submissions/{code}/mediation`
+- `POST /api/core/mediation/request` (body references the submission)
+
+### H.2 — Shape probe (on our own submission only)
+
+Our FLAGPROJECT-LCFAL1ZA submission is a "research artifact" throwaway — we can safely
+request mediation on it. Do that once. Record: request shape, response shape, any
+server-assigned mediation case ID, and *who* the mediation routes to (does the response
+include a staff identifier, email, or routing ID?).
+
+### H.3 — Cross-submission test (one shot, our own submissions only)
+
+If mediation calls include the submissionCode in the body rather than the URL path,
+try submitting the body with an unrelated OWN submission code. That tests whether the
+endpoint validates the body-code against the auth principal. **Never use** MSH5B19R
+or any other researcher's code for this.
+
+**Hard stop:** if any response reveals another researcher's mediation case, triage
+notes, or an AI mediation summary that cites submission content we don't own — STOP
+and commit. That's the primitive.
+
+Deliverable: `vm-results/02-mediation-probe.md`.
+
+---
+
 ## TRACK E — AI infrastructure neighbors
 
 Low-cost enumeration pass: look at response headers, CSP, source-maps, and any error
@@ -253,19 +299,23 @@ Commit the harness code. It's not credentials; it's tooling.
 
 ## Priority order (single-lane VM)
 
-1. **Capture extraction** (schema) — unblocks C.
-2. **A.1 Metabase fingerprint + A.2 SSO/auth** — fast, high-EV. If Metabase auth accepts
-   our identity and the DB list includes submissions, stop and reassess.
-3. **Build the harness skeleton** (empty operations wired up to our auth) — can be done
-   between network-waiting steps.
-4. **C.1 + C.2 Fill draft and first AI call** — the single most important observation
-   this pass; definitively answers whether the AI breathes for a researcher.
+Schema is in — Track C is unblocked immediately. Updated order:
+
+1. **A.1 Metabase fingerprint + A.2 SSO/auth** — fast, high-EV. If Metabase auth
+   accepts our identity and the DB list includes submissions, stop and reassess.
+2. **Build the harness skeleton** at `tools/ai_harness.py` (operations wired up to our
+   auth) — can be done between A's network-waiting steps.
+3. **C.1 + C.2 Fill draft and probe the AI endpoints** — settle whether AI breathes
+   for a researcher at all, or only post-submit via WSS.
+4. **H.1 + H.2 Mediation endpoint map + own-submission probe** — new surface, low cost.
 5. **B.1–B.3 File IDOR probe** — focused, bounded, clean.
 6. **D export-flow enumeration** — low-cost, high-coverage.
 7. **E AI neighbors** — background pass; absorbed into other tracks' findings.
 8. **A.3 CVE-mapped probes** — only if A.1/A.2 suggested a known-vulnerable version.
-9. **B.4 pre-signed URL re-use** — long shot, only if B.1–B.3 showed tamper-friendly
-   structure.
+9. **H.3 mediation cross-submission test** — only if H.1/H.2 revealed a body-code
+   validation seam.
+10. **B.4 pre-signed URL re-use** — long shot, only if B.1–B.3 showed tamper-friendly
+    structure.
 
 ## Hard stops, aggregated
 
@@ -289,10 +339,11 @@ Commit the harness code. It's not credentials; it's tooling.
 
 ## Deliverables summary
 
-- `vm-results/02-captured-report-schema.md` (from researcher's browser capture)
+- `vm-results/03-captured-flow-schema.md` ✅ (already committed — this pass's intel base)
 - `vm-results/02-metabase-probe.md`
 - `vm-results/02-file-idor-probe.md`
 - `vm-results/02-ai-first-contact.md`
+- `vm-results/02-mediation-probe.md`
 - `vm-results/02-export-flows.md`
 - `vm-results/02-ai-neighbors.md`
 - `tools/ai_harness.py`
