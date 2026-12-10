@@ -61,13 +61,31 @@ def _csrf_from_jar(path):
 
 class Harness:
     def __init__(self, cookie_jar=COOKIE_JAR, journal=JOURNAL):
-        self.cj = http.cookiejar.MozillaCookieJar()
-        self.cj.load(cookie_jar, ignore_discard=True, ignore_expires=True)
+        # Build the Cookie header explicitly from the jar file. Python's
+        # MozillaCookieJar silently drops __Host-/__Secure- prefixed cookies on
+        # send (host-only matching quirk), which would strip our session + CSRF
+        # cookies — so we assemble the header ourselves.
+        self.cookie_header = self._load_cookie_header(cookie_jar)
         self.csrf = _csrf_from_jar(cookie_jar)
         self.journal = journal
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))
+        self.opener = urllib.request.build_opener()
         self._created_drafts = []
         atexit.register(self.panic_stop)
+
+    @staticmethod
+    def _load_cookie_header(path):
+        pairs = []
+        with open(path) as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) >= 7 and "intigriti.rocks" in parts[0]:
+                    pairs.append(f"{parts[5]}={parts[6]}")
+        if not any(p.startswith("__Host-Intigriti.Web") for p in pairs):
+            raise RuntimeError("session cookie (__Host-Intigriti.Web.*) not found in jar")
+        return "; ".join(pairs)
 
     def _rate(self):
         dt = time.time() - _last_ts[0]
@@ -87,7 +105,7 @@ class Harness:
         if not (host == HOST or host.endswith(".pwn.intigriti.rocks")):
             raise ValueError(f"SCOPE LOCK: refusing host {host!r}")
         self._rate()
-        headers = {ATTR_HEADER[0]: ATTR_HEADER[1], "User-Agent": UA}
+        headers = {ATTR_HEADER[0]: ATTR_HEADER[1], "User-Agent": UA, "Cookie": self.cookie_header}
         data = None
         if method in ("POST", "PUT", "DELETE"):
             headers["X-CSRF-TOKEN"] = self.csrf
