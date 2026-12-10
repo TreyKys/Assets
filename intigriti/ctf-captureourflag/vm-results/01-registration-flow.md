@@ -86,19 +86,45 @@ not bypassed. The researcher creates `treyky+ctf-main@` and `treyky+ctf-foil@int
   / `core_internal_api` / `company_api` scopes it shouldn't? (b) is the `password` grant usable by a
   public client (no secret)? (c) `token-exchange` for privilege escalation/delegation.
 
-## BLOCKED — needs the researcher
+## Authenticated login flow (mapped 2026-12-10 with our own account `treykyctfmain`)
 
-1. **Account registration (gates ALL authenticated tracks: E.1 SSO, E.2, E.4, all of Track F).**
-   The web auth is a .NET OIDC provider at `login.pwn`; registration almost certainly issues an
-   email verification/OTP. This VM has **no mailbox access** for `treyky+ctf-main@intigriti.me` /
-   `+ctf-foil@intigriti.me`. Per the brief's own hard stop ("if verification needs human
-   intervention, STOP and ask"), stopping here. Need one of: (a) researcher registers both accounts
-   and hands over creds/session, (b) researcher confirms `@intigriti.me` forwards to an inbox they
-   will relay the code from, or (c) confirmation the flow is instant/no-verify.
+The researcher created the primary account `treyky+ctf-main@intigriti.me` (username `treykyctfmain`)
+via a real phone browser (reCAPTCHA v3 passes for a genuine browser). Driving the login from the VM
+to capture a session, the full flow is:
 
-2. **Scope-widening decision (gates the unauthenticated sibling-host recon: Metabase fingerprint,
-   embedded/login/posthog roots).** Confirm whether to widen the VPN `AllowedIPs` + relax the
-   client host-lock to `*.pwn.intigriti.rocks`. The `app.intigriti.com` / real-platform boundary
-   stays hard either way.
+1. `GET app.pwn/auth/dashboard?prompt=login` → **302** to `login.pwn/connect/authorize?client_id=bff-init&request_uri=<PAR handle>` and sets `__Secure-Intigriti.OpenIdConnect.{Nonce,Correlation}` cookies (path `/signin-oidc`, httpOnly). (`/auth/dashboard` = researcher login init; `/auth/company` = company side.)
+2. `GET /connect/authorize?request_uri=...` → **302** to `login.pwn/Account/Login?ReturnUrl=/connect/authorize/callback?...`.
+3. `GET /Account/Login` → login form. **Identifier-first:** page 1 has only `Input.Email` (+ `__RequestVerificationToken`, `Input.ReturnUrl`, `Input.LocalLogin`) — **no captcha** on the email step.
+4. `POST` the email → page 2 renders the **password** form: `Input.Password` **plus a `recaptcha-token-v3` hidden field** → **the password submission is reCAPTCHA v3 gated.**
 
-Creds dir prepared: `/home/ubuntu/intigriti-pwn-creds/` (mode 700, empty).
+**→ The web login cannot be completed headlessly from the VM** (the password POST needs a valid
+reCAPTCHA v3 token, mintable only by a real browser). Same wall as registration, just moved to step 2.
+
+**Session model = BFF, httpOnly.** On success the BFF sets `__Host-Intigriti.Web.Researcher` (and
+`.Init/.Company/.Support/.RewardSystem`) — **httpOnly** session cookies. The SPA never sees a bearer
+token (classic Duende BFF; tokens stay server-side). Consequence: **an authenticated session cannot
+be extracted from a mobile browser** (httpOnly → not visible to JS or mobile UIs).
+
+**ROPC (the only headless, non-web, non-captcha path) — blocked.** `POST /connect/token`
+`grant_type=password&client_id=bff-init&username=<email>&password=…&scope=openid profile user_api core_api offline_access`
+→ **HTTP 400 `invalid_client`**. `bff-init` is a confidential client (needs a secret we don't have).
+No public ROPC client_id is known, and guessing client_ids = enumeration (brief-forbidden), so not attempted.
+
+## BLOCKED — authenticated session cannot be delivered from a phone-only setup
+
+The account exists, but getting its authenticated session onto the VM is blocked:
+- Web login password step is **reCAPTCHA v3 gated** (no headless completion; captcha not bypassed).
+- Session cookie is **httpOnly** (no mobile-browser extraction).
+- ROPC needs a **confidential client secret** we don't have (no public ROPC client known).
+
+**To unblock the authenticated tracks (E.1 SSO / E.2 file-API IDOR / E.4 agents / Track F), need ONE of:**
+1. **A desktop browser on the VPN** (peer config): log in there (captcha passes), open DevTools →
+   Application → Cookies → `app.pwn.intigriti.rocks`, copy the `__Host-Intigriti.Web.*` value(s)
+   (DevTools *can* read httpOnly cookies) into `/home/ubuntu/intigriti-pwn-creds/main.cookies`.
+2. **A ROPC-capable `client_id` (+ secret if confidential)** from Intigriti's CTF/API docs — then the
+   VM mints tokens directly, no browser, no captcha.
+3. **A phone MITM proxy** (HTTP Catcher / PCAPdroid+cert) to capture the `Cookie:` header from any
+   authenticated request after logging in on the phone — advanced, and must coexist with the WG VPN.
+
+Creds saved: `/home/ubuntu/intigriti-pwn-creds/main.creds` (mode 600). VPN scope already widened to
+`*.pwn.intigriti.rocks` (pass-01 commit `2686d12`).
