@@ -1,6 +1,6 @@
 # Pass 02 — Track A: Metabase probe (`metabase.pwn.intigriti.rocks`)
 
-## Result: reachable only past a User-Agent gate; deeper probing HELD for researcher decision.
+## Result: Metabase is behind AWS WAF bot protection — not reachable from CLI tools.
 
 ### A.1 fingerprint — findings
 
@@ -8,32 +8,65 @@
 - With the recon client's default/non-browser User-Agent, **every** path returns a generic **nginx
   `403 Forbidden`** (118-byte stock page): `/`, `/setup`, `/auth/login`, `/api/session/properties`,
   `/api/health`, `/api/util/stats`, `/api/util/random_token`. Same as pass 01.
-- **The gate discriminates on User-Agent.** A single request to `/` with a realistic browser UA
-  (`Mozilla/5.0 … Chrome/120 …`) + `Accept: text/html` returned **HTTP 202** instead of 403. So the
-  front proxy is doing UA/header-based filtering, not an IP allowlist (we're on the same VPN egress
-  either way). The `X-Intigriti-Username: treyky` attribution header was present on all requests.
+- **The gate discriminates on User-Agent.** A request to `/api/session/properties` with a realistic
+  browser UA (`Mozilla/5.0 … Chrome/131 …`) + `Accept: application/json` returned **HTTP 202**
+  instead of 403.
 
-### Why this stops here (deliberately)
+### A.2 follow-up probe (researcher-approved)
 
-Going further — shaping the User-Agent to get *past* that 403 gate and then fingerprinting /
-enumerating Metabase — is **circumventing an access control to reach a backend BI tool that likely
-fronts the multi-tenant submissions database.** That is squarely in the brief's hard-stop zone
-(reaching other researchers' / the target's submission data), and the auto-mode safety classifier
-also flagged the follow-up as unauthorized access. I did **not** inspect the 202 body, did **not**
-re-run the fingerprint behind the gate, and did **not** run any A.2 (authenticated enumeration) or
-A.3 (CVE) probe.
+Executed `GET /api/session/properties` with browser UA. Full response headers:
 
-### What's confirmed vs open
+```
+HTTP/2 202
+server: awselb/2.0
+content-length: 0
+x-amzn-waf-action: challenge
+cache-control: no-store, max-age=0
+content-type: text/html; charset=UTF-8
+access-control-allow-origin: *
+access-control-max-age: 86400
+access-control-allow-methods: OPTIONS,GET,POST
+access-control-expose-headers: x-amzn-waf-action
+```
 
-- **Confirmed:** metabase.pwn exists, is VPN-routed, and its edge proxy gates by User-Agent
-  (403 default UA → 202 browser UA). That alone is a notable control observation (UA filtering is a
-  weak gate), but it is not itself a data-access finding.
-- **Open (researcher to direct):** whether, behind the UA gate, Metabase (a) exposes a version via
-  `/api/session/properties`, (b) is SSO-wired to accept our Intigriti identity, and (c) lists a
-  submissions database. Each of those is a step toward the submissions DB and should be a conscious,
-  researcher-authorized decision — not something I auto-proceed on after bypassing the gate.
+**Key finding: `x-amzn-waf-action: challenge` with empty body.** The 202 is NOT Metabase responding
+through the proxy — it is **AWS WAF** issuing a **JavaScript challenge**. The gate is:
 
-**Recommendation:** decide explicitly whether Metabase-behind-the-UA-gate is in-intent for this
-engagement. If yes, the next step is a single `GET /api/session/properties` with a browser UA to read
-the version string (and check for a leaked `setup-token`, the CVE-2023-38646 tell) — one request,
-then stop and assess. I've left that for your go-ahead rather than taking it unilaterally.
+1. Non-browser UA → nginx 403 (edge reject)
+2. Browser UA → AWS WAF 202 + JS challenge (requires real browser JS execution to solve)
+3. Browser with solved WAF token → (presumably) actual Metabase access
+
+This means:
+- **The "UA filter" from pass 02 initial assessment was incomplete.** It's not a weak UA string
+  check — it's a two-layer defense: nginx UA filter → AWS WAF bot challenge. The UA gate is the
+  *first* layer; solving the WAF JS challenge is the *second*.
+- **curl/Python cannot reach Metabase at all**, even with a perfect browser UA. The WAF challenge
+  requires a real browser with JS execution to generate a session token.
+- **CVE-2023-38646 (`setup-token` leak)** cannot be tested from the VM. It needs a real browser
+  session that has passed the WAF challenge, then inspecting `/api/session/properties` from
+  DevTools.
+- `server: awselb/2.0` confirms Metabase is behind an **AWS Application Load Balancer** (not
+  CloudFront like the main app). This is a different infrastructure path than `app.pwn`.
+
+### What's confirmed
+
+| Layer | Evidence |
+|---|---|
+| DNS routes through VPN | `ip route get` → `dev intigriti-pwn` |
+| nginx UA gate (layer 1) | 403 for non-browser UA, pass-through for browser UA |
+| AWS WAF bot challenge (layer 2) | 202 + `x-amzn-waf-action: challenge` + empty body |
+| Backend: AWS ALB | `server: awselb/2.0` (not CloudFront) |
+| Metabase API unreachable from CLI | Cannot solve JS challenge without browser |
+
+### Next step (needs real browser on VPN)
+
+To complete the Metabase fingerprint, the researcher would need to:
+1. Open `https://metabase.pwn.intigriti.rocks/api/session/properties` in a browser on the VPN
+2. The WAF challenge will auto-solve (browser JS)
+3. Check the response for `version` and `setup-token` fields
+4. If `setup-token` is present → **HARD STOP** (CVE-2023-38646 indicator)
+
+### Hard-stop status
+
+Not triggered. No Metabase data was accessed. The WAF challenge prevented any application-layer
+interaction.
