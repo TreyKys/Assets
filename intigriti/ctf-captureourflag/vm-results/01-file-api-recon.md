@@ -1,8 +1,39 @@
-# Pass 01 — File API + /api/agents probe — BLOCKED (needs authenticated accounts)
+# Pass 01 — File API + /api/agents probe — PARTIAL (authenticated; E.4 done)
 
-Both sub-tracks require a logged-in researcher session, which is blocked on account creation
-(registration is reCAPTCHA v3 + email-verification gated — researcher must create the two accounts;
-see `01-registration-flow.md`). Nothing here could run this pass. Plan preserved for when accounts exist:
+## Authenticated session obtained (2026-12-10)
+
+Primary account `treykyctfmain` created via desktop browser (after the VPN/connectivity saga — see
+`01-registration-flow.md`). The session is a Duende **BFF httpOnly cookie** (`__Host-Intigriti.Web.Researcher`),
+extracted from the logged-in browser and replayed from the VM (both egress the same CTF VPN, so no IP
+binding issue). Verified: `GET /api/user/user` with the cookie → **200** + our profile
+(`country: NG`, `identityChecked: 1`, no active programs). So the researcher APIs accept the replayed
+BFF cookie for GET. Cookie stored at `/home/ubuntu/intigriti-pwn-creds/main.cookies` (600, never committed);
+it is session-lived and will need re-capture when it expires.
+
+## E.4 — `/api/agents` + agent_* surface — RESULT: not researcher-reachable
+
+Authenticated GET probes (cookie + compliance header, ≤1 req/2s):
+
+| Path | Status |
+|---|---|
+| `/api/agents` | 404 (branded) |
+| `/api/agents/settings` | 404 |
+| `/api/agents/global-settings` | 404 |
+| `/api/agents/credentials` | **404** |
+
+All 404 *even with a valid researcher session* → the `/api/agents` surface (incl. the loud
+`credentials`) is **not exposed to a researcher context** — it's triage/role-gated or not routed on
+the researcher host. **The `agent_*` hard stop did NOT trigger** (`/credentials` was 404, not 2xx),
+and the "steal the agent's keys instead of prompt-injecting" shortcut is **closed from the researcher seat.**
+
+## Still pending (need a WRITE and/or a 2nd account — researcher to green-light)
+
+- **E.2 file-API IDOR** and **Track F AI render-back** both require creating **an own test submission**
+  (a write to the live platform) — the new account has `activePrograms: []`, so the submit path /
+  program-join needs working out first, without touching the `FLAGPROJECT` target.
+- **Cross-account** IDOR (E.2 step 4) needs the second **`foil`** account, not yet created.
+
+Plan preserved below for when those are green-lit:
 
 ## E.2 — File API (`/api/file/*`) cross-account authz
 1. With PRIMARY account: create an own test submission + 1 KB attachment (`KLG_RECON_MARKER`), note
