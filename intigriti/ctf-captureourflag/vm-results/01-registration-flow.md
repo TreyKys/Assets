@@ -58,6 +58,34 @@ DNS only (no HTTP sent to these hosts). **None are inside our current VPN-routed
 hard app-host-only lock** to permit `*.pwn.intigriti.rocks`. Both are deliberate safety controls
 set earlier — not changed without the researcher's go-ahead (see Blocked).
 
+## Registration form (mapped read-only — `/account/register` → 200)
+
+Custom Duende/.NET page. Form fields: `Input.FirstName`, `Input.LastName`, `Input.Email`,
+`Input.Username`, `Input.Password`, `Input.ConfirmPassword`, `Input.Phone`, `Input.AcceptTaC`,
+`Input.ReferralCode`, `Input.ReturnUrl`, `Input.Redirect`, marketing/product opt-ins, plus:
+- **`__RequestVerificationToken`** — .NET antiforgery (CSRF) token, required.
+- **`recaptcha-token-v3`** — **reCAPTCHA v3 gated.** Plus a "Verification" step (email).
+
+→ Registration is **captcha + CSRF + (likely) email-verification gated.** Per the brief's hard stop,
+not bypassed. The researcher creates `treyky+ctf-main@` and `treyky+ctf-foil@intigriti.me` manually.
+
+## OIDC provider (login.pwn — Duende IdentityServer, from public discovery doc)
+
+`/.well-known/openid-configuration` (public by design) → full config:
+- **grant_types:** `authorization_code`, `client_credentials`, `refresh_token`, `implicit`,
+  **`password` (ROPC — enabled; worth an authz note)**, `device_code`, `ciba`, `token-exchange`.
+- PKCE `S256` supported; PAR + CIBA + device-flow endpoints present. No dynamic client registration.
+- **`scopes_supported` enumerates the whole internal API taxonomy** — a recon goldmine:
+  `user_api`, `company_api`, `company_external_api`, `configuration_api`, `support_api`, `core_api`,
+  `core_internal_api`, `core_platform:read/write`, `file_api`, `feature_api`, `groups_api`,
+  `communication_api`, `invoice_api`, `reward_system:read/write`, `researcher_profile_api`,
+  `researcher_external_api(_platform)`, `external_api`, `external_integrations_api`,
+  **`ai_agents.read`, `ai_agents.write`, `ai_agents_api`**, `baselinescanner_api`,
+  `attack_surface:read/write`, `eh_platform`, `role`, `tac`, `offline_access`.
+- **Authz leads for the authenticated phase:** (a) can a *researcher* token obtain `ai_agents.write`
+  / `core_internal_api` / `company_api` scopes it shouldn't? (b) is the `password` grant usable by a
+  public client (no secret)? (c) `token-exchange` for privilege escalation/delegation.
+
 ## BLOCKED — needs the researcher
 
 1. **Account registration (gates ALL authenticated tracks: E.1 SSO, E.2, E.4, all of Track F).**
