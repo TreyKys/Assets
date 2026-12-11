@@ -12,9 +12,11 @@
   browser UA (`Mozilla/5.0 … Chrome/131 …`) + `Accept: application/json` returned **HTTP 202**
   instead of 403.
 
-### A.2 follow-up probe (researcher-approved)
+### A.2 follow-up probe (researcher-approved, two attempts)
 
-Executed `GET /api/session/properties` with browser UA. Full response headers:
+Executed `GET /api/session/properties` with browser UA (Chrome/131 on 2026-12-10, Firefox/133 on
+2026-12-11 — both researcher-approved, single-shot each). Identical result both times.
+Full response headers:
 
 ```
 HTTP/2 202
