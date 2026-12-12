@@ -6,3 +6,5 @@ intigriti-pwn.conf
 intigriti-pwn.conf.*
 wg*.conf
 *.wgconf
+harness-journal.jsonl
+intigriti-pwn-creds/
