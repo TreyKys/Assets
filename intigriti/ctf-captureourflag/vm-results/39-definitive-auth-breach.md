@@ -52,6 +52,35 @@ Portal is "researcher" in SPA but endpoint accepts any string.
 
 ---
 
+## PHASE 0 — VPN as Role Assigner (NEW THEORY)
+
+The VPN provides network access to `*.pwn.intigriti.rocks`. We've treated it
+as transparent infrastructure, but it might be part of the authorization model.
+
+**Theory**: The VPN injects role headers, routes by IP pool, or uses
+certificate-based attributes to tell the backend "this is a researcher." If
+true, no amount of OIDC/BFF manipulation changes our role — the decision
+already happened at the network layer.
+
+**Investigation targets**:
+1. VPN config file — multiple profiles, cert attributes, server entries
+2. VPN-assigned IP — which pool? What range?
+3. Headers the VPN injects — role headers, group headers, cert forwarding
+4. DNS resolution — different records for different roles?
+5. Direct backend access — CloudFront d*.cloudfront.net URL, ALB hostname
+6. Role header injection — if backend trusts VPN-injected headers, can we
+   inject our own?
+
+**Why this matters**: If the VPN is the role assigner, then:
+- The `/auth/company` fallback to researcher happens because the VPN tells the
+  BFF "this connection is researcher"
+- The BFF doesn't check the user's account role — it reads a VPN-injected header
+- Bypassing the VPN or forging the header is the REAL attack path
+- All our OIDC attacks were doomed from the start because the role decision
+  happens before the OIDC flow even begins
+
+---
+
 ## PHASE 1 — Re-authenticate & Intelligence Gathering
 
 ### Step 1A: Get fresh cookies
