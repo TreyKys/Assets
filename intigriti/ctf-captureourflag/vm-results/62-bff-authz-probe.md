@@ -128,3 +128,88 @@ Check the **WS** filter in Network tab for messages containing submission conten
 - `__Host-Intigriti.Web.Researcher` cookie is host-only — won't send to `api.pwn...`
 - For POST/PUT/DELETE, get the real X-CSRF-TOKEN from a Network tab capture of a real POST
 - Do NOT use `document.cookie` for CSRF tokens — they're in JS memory
+
+---
+
+## VM Execution Results
+
+All phases below were executed from the VM with VPN access and valid session cookie.
+
+### Phase 1 — Short Code Format: DEBUNKED
+
+| Code | Status | Notes |
+|---|---|---|
+| `FLAGPROJECT-LCFAL1ZA` (OWN full) | **200** (19742b) | Works |
+| `LCFAL1ZA` (OWN short) | **403** CF error | Rejected |
+| `FLAGPROJECT-MSH5B19R` (TGT full) | **403** CF error | Ownership block |
+| `MSH5B19R` (TGT short) | **403** CF error | Rejected |
+
+The full `FLAGPROJECT-XXXXXXXX` format is the correct API code.
+
+### Phase 2 — New Bundle Endpoints
+
+| Endpoint | OWN | TGT | Notes |
+|---|---|---|---|
+| `/{code}/flyout-info` | **200** (4018b JSON) | **403** CF | Program in-scope/out-of-scope rules, FAQ |
+| `/{code}/duplicateinfo` | **204** No Content | **403** CF | Duplicate submission info (none for ours) |
+| `/{code}/routing` | **200** (115b JSON) | **403** CF | `{code, originator:{type:1, programId}, view:1}` |
+
+All three ownership-blocked for TGT. Same behavior with short-code variants.
+
+OWN routing response: `{"code":"FLAGPROJECT-LCFAL1ZA","originator":{"type":1,"programId":"c0a9d33f-..."},"view":1}`
+
+### Phase 3 — Cross-Role Endpoints
+
+| Endpoint | Status | Type |
+|---|---|---|
+| `/researcher-profile/triage/researcher/{userId}/warnings/summary?submissionCode={TGT}` | 403 | CF error |
+| `/core/triage/message-templates` | 403 | CF error |
+| `/core/company/message-templates` | 403 | CF error |
+| `/core/triage/submissions` | 404 | SPA fallback |
+| `/core/company/submissions` | 404 | SPA fallback |
+| `/core/triage/submissions/{TGT}` | 404 | SPA fallback |
+| `/core/company/submissions/{TGT}` | 404 | SPA fallback |
+
+403s are CloudFront-level blocks. 404s are SPA catch-all.
+
+### Phase 4 — Reward System
+
+| Path | Status | Body |
+|---|---|---|
+| `/reward-system/reward-requests` (no param) | 400 | `UNVALI001: Invalid reward request id` |
+| `?id=FLAGPROJECT-MSH5B19R` | 400 | Same — expects GUID |
+| `?id=00000000-0000-0000-0000-000000000000` | 400 | Same |
+| `/programs/{progId}/claim-credential` | 403 | CF error |
+
+### Phase 5 — Version Fingerprint
+
+No version info leaked. Trailing slash on submissions returns the list (200).
+
+### Phase 6 — SignalR Hubs
+
+| Hub | POST negotiate | GET negotiate |
+|---|---|---|
+| `/api/user/events` | **403 HTML** (CSRF) | **405** (route exists!) |
+| `/api/core/events` | **403 HTML** (CSRF) | **404** SPA |
+
+`/api/user/events` is a real hub. Browser-originated requests should pass CSRF.
+
+### Phase 7 — User Info
+
+`/api/user/user` → 200 (1932b): country=NG, followedPrograms includes target program.
+
+### Probe 61 Results (same session)
+
+21 sub-resource GETs + 21 POST/PUT comparisons across 6 tracks.
+All GET sub-resources: 404 (don't exist) or 405 (write-only).
+All POST/PUT comparisons: identical 401 CSRF for both OWN and TGT.
+
+### Conclusions
+
+1. **No ownership-check gap** in any tested endpoint (GET or POST)
+2. **Short code format invalid** — only `FLAGPROJECT-` prefix works
+3. **Three new endpoints confirmed** (flyout-info, duplicateinfo, routing) — all ownership-blocked
+4. **SignalR hub exists** at `/api/user/events` — needs browser to negotiate (CSRF)
+5. **Reward-requests endpoint live** but needs GUID we don't have
+6. **CSRF wall blocks all POST/PUT** from non-browser context
+7. **Company auth via browser** remains the only untested viable path
