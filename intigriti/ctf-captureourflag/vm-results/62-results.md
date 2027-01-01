@@ -2,10 +2,14 @@
 
 ## Summary
 
-Ownership is enforced uniformly on all submission REST endpoints. No IDOR.
-Cross-role paths aren't proxied through the BFF. Version is masked.
-The full submission code format (`FLAGPROJECT-LCFAL1ZA`) is required, not the
-short form (`LCFAL1ZA`).
+**CORRECTED:** The target 403s were CloudFront HTML responses (`x-cache: Error
+from cloudfront`), NOT app-level JSON 403s. This means the requests may not
+have reached the app server. The "ownership uniformly enforced" conclusion
+is NOT confirmed — those could be WAF/edge blocks, not real authz checks.
+Must re-test from browser and inspect response bodies.
+
+Full submission code format (`FLAGPROJECT-LCFAL1ZA`) is confirmed required.
+Cross-role paths aren't proxied through the researcher BFF. Version masked.
 
 ## Phase 1: Code format
 
@@ -24,8 +28,9 @@ submission was not a CSRF or header issue — it was the wrong code format.
 | `/{code}/duplicateinfo` | 204 (no content) | 403 CF |
 | `/{code}/routing` | 200 (115b: `{code, originator, view}`) | 403 CF |
 
-All ownership-blocked for target. The ownership check applies uniformly
-across all submission endpoints. No IDOR here.
+Target returned 403 on all. **BUT:** these are CloudFront HTML 403s, not
+app-level JSON 403s. The ownership conclusion is unconfirmed — need to
+re-test from browser session and inspect response body/content-type.
 
 ## Phase 3: Cross-role endpoints
 
@@ -73,23 +78,39 @@ User follows the target program (challengeoclock).
 - Reward system — needs unknown GUID
 
 ### Still live
-1. **`/auth/company` browser test** — TOP PRIORITY.
-   Navigate to `app.pwn.intigriti.rocks/auth/company` in browser.
-   This may trigger authentication with `bff-company` client (which allows
-   `company_api` scope). If the IdP issues a token without checking for an
-   actual company account, we get a session with company API access. The
-   company BFF would then proxy company paths including
-   `/api/core/company/submissions/{code}`.
 
-2. **SignalR from browser** — The SPA's WebSocket connection receives
-   real-time submission events. If subscription is topic-based (you subscribe
-   to a submission code), it might not enforce ownership at the subscription
-   level. Test from browser where CSRF passes.
+1. **SignalR frame inspection** — TOP PRIORITY.
+   DevTools → Network → WS. Open the existing `/api/core/researcher/events`
+   connection. Click → Messages tab. Look for frames containing MSH5B19R,
+   submission state changes, or pocDescription. Also check `/api/user/events`.
+   Use the app's OWN connection (don't manually negotiate). Real-time event
+   streams often apply different filtering than per-object REST checks.
+   Our account follows the target program — program-level events may leak
+   target metadata.
 
-3. **CVE-2026-40372** — If we can't determine the version from the outside,
-   try the exploit blind. The HMAC validation flaw allows forging a cookie
-   payload without the key. Worth attempting if all other paths fail.
+2. **Re-test target 403s from browser** — The VM's "403 CF" results need
+   classification. From browser DevTools, fetch the target endpoints and
+   inspect response body + content-type:
+   - `application/json` body → real app-level authz (ownership confirmed)
+   - HTML body with CloudFront headers → WAF/edge block (inconclusive)
 
-4. **External Company API** — If `/auth/company` grants a company session,
-   try `api.pwn.intigriti.rocks/external/company/v1/submissions/FLAGPROJECT-MSH5B19R`
-   with whatever bearer token that session provides.
+3. **Check the 1116-byte submission list** — The trailing-slash list
+   `GET /api/core/researcher/submissions/` returned 200 with 1116 bytes.
+   Inspect the full JSON. If it includes MSH5B19R or other researchers'
+   submissions, that's a leak even if the detail endpoint is 403.
+
+4. **Profile/role mutation** — Search the bundle for PUT/PATCH on
+   `/api/user/...` that accepts role or company fields. Test on OWN account
+   to see if server ignores privileged fields.
+
+### Confirmed dead
+- `/auth/company` — redirects to /researcher (tested multiple times)
+- CVE-2026-40372 — version unconfirmed, deprioritize
+- External Company API — needs company credentials we don't have
+
+### Corrections applied
+- "Browser handles CSRF natively" is FALSE. Raw fetch() from console does
+  NOT get X-CSRF-TOKEN. The SPA interceptor only adds it via Angular
+  HttpClient. For manual POSTs, copy the exact token from a Network tab
+  capture or from the csrfToken in the WebSocket URL query string.
+- CloudFront 403 ≠ app-level ownership check. Must inspect body.
