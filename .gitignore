@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+
+# WireGuard / VPN credentials — never commit (contain private + preshared keys)
+intigriti-pwn.conf
+intigriti-pwn.conf.*
+wg*.conf
+*.wgconf
+harness-journal.jsonl
+intigriti-pwn-creds/
